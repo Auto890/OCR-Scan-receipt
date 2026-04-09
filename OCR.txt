@@ -1,0 +1,246 @@
+User:
+
+สร้างโครงสร้างระบบ OCR สแกนใบเสร็จ แยกหมวดหมู่สินค้า โครงสร้างระบบ database + flow สำหรับโปรเจก
+
+Assistant:
+
+โครงสร้างระบบ OCR สแกนใบเสร็จ + แยกหมวดหมู่สินค้า
+
+System Architecture Overview
+
+``mermaid
+flowchart TD
+    A[📱 Mobile / Web App] -->|Upload Image / PDF| B[API Gateway]
+    B --> C[Preprocessing Service]
+    C -->|Crop & Enhance| D[OCR Engine\nGemini Vision / Tesseract]
+    D -->|Raw Text| E[Parser & Extractor]
+    E -->|Structured JSON| F[Category Classifier\nAI / Rule-based]
+    F --> G[Validation Layer]
+    G -->|Pass| H[(Database)]
+    G -->|Fail| I[Manual Review Queue]
+    H --> J[Dashboard / API]
+    I -->|Corrected| H
+`
+
+Tech Stack แนะนำ
+
+| Layer | ตัวเลือก |
+|---|---|
+| Frontend | Next.js / React Native |
+| API | FastAPI (Python) / Node.js |
+| OCR Engine | Gemini 2.5 Pro Vision, AWS Textract, หรือ Tesseract |
+| AI Classifier | Gemini / OpenAI API หรือ rule-based keyword matching |
+| Database | PostgreSQL (relational) + Redis (cache) |
+| Storage | S3 / Cloudflare R2 (เก็บไฟล์ภาพ) |
+| Container | Docker + Docker Compose |
+
+Database Schema
+ER Diagram
+
+`mermaid
+erDiagram
+    USERS {
+        uuid id PK
+        string name
+        string email
+        timestamp createdat
+    }
+
+    RECEIPTS {
+        uuid id PK
+        uuid userid FK
+        string fileurl
+        string vendorname
+        date receiptdate
+        decimal totalamount
+        string currency
+        string paymentmethod
+        string status
+        timestamp createdat
+    }
+
+    ITEMS {
+        uuid id PK
+        uuid receiptid FK
+        uuid categoryid FK
+        string name
+        int quantity
+        decimal unitprice
+        decimal totalprice
+    }
+
+    CATEGORIES {
+        uuid id PK
+        string name
+        string icon
+        string color
+    }
+
+    OCRLOGS {
+        uuid id PK
+        uuid receiptid FK
+        text rawtext
+        json parsedjson
+        float confidencescore
+        string engineused
+        timestamp processedat
+    }
+
+    USERS ||--o{ RECEIPTS : "has"
+    RECEIPTS ||--o{ ITEMS : "contains"
+    ITEMS }o--|| CATEGORIES : "belongs to"
+    RECEIPTS ||--|| OCRLOGS : "generates"
+`
+
+Data Flow ทีละขั้นตอน
+
+`mermaid
+sequenceDiagram
+    actor User
+    participant App
+    participant API
+    participant OCR
+    participant Classifier
+    participant DB
+
+    User->>App: อัปโหลดรูปใบเสร็จ
+    App->>API: POST /receipts/upload
+    API->>API: Validate & Store to S3
+    API->>OCR: ส่ง image bytes
+    OCR->>OCR: Preprocess (crop, denoise)
+    OCR->>OCR: Extract text fields
+    OCR-->>API: { vendor, date, items[], total }
+    API->>Classifier: ส่ง items[]
+    Classifier-->>API: items + categoryid แต่ละรายการ
+    API->>DB: INSERT receipt + items + ocrlog
+    API-->>App: Response structured data
+    App-->>User: แสดงผล + ขอ confirm
+`
+
+โครงสร้าง Folder Project
+
+`
+receipt-ocr/
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── receipts.py        # Upload, list, detail
+│   │   │   ├── items.py           # CRUD items
+│   │   │   └── categories.py
+│   │   ├── services/
+│   │   │   ├── ocrservice.py     # OCR engine wrapper
+│   │   │   ├── parser.py          # แปลง raw text → structured
+│   │   │   └── classifier.py      # จัดหมวดหมู่
+│   │   ├── models/                # SQLAlchemy models
+│   │   ├── schemas/               # Pydantic schemas
+│   │   └── main.py
+│   ├── Dockerfile
+│   └── requirements.txt
+│
+├── frontend/
+│   ├── components/
+│   │   ├── UploadZone.tsx
+│   │   ├── ReceiptPreview.tsx
+│   │   └── CategoryChart.tsx
+│   ├── pages/
+│   │   ├── dashboard.tsx
+│   │   └── receipts/[id].tsx
+│   └── Dockerfile
+│
+├── docker-compose.yml
+└── README.md
+`
+
+Parsed JSON Format (ตัวอย่าง Output จาก OCR)
+
+`json
+{
+  "vendorname": "Tops Supermarket",
+  "receiptdate": "2025-04-08",
+  "totalamount": 345.50,
+  "currency": "THB",
+  "paymentmethod": "PromptPay",
+  "items": [
+    {
+      "name": "นมโอ้โห 1L",
+      "quantity": 2,
+      "unitprice": 49.00,
+      "totalprice": 98.00,
+      "category": "เครื่องดื่ม"
+    },
+    {
+      "name": "ข้าวสารหอมมะลิ 5kg",
+      "quantity": 1,
+      "unitprice": 189.00,
+      "totalprice": 189.00,
+      "category": "อาหารแห้ง"
+    }
+  ],
+  "confidencescore": 0.94
+}
+`
+
+หมวดหมู่สินค้าเริ่มต้น (Categories)
+
+| ID | หมวดหมู่ | ตัวอย่างสินค้า |
+|---|---|---|
+| 1 | 🍚 อาหารแห้ง | ข้าว, บะหมี่กึ่งฯ |
+| 2 | 🥩 อาหารสด | เนื้อ, ผัก, ผลไม้ |
+| 3 | 🥤 เครื่องดื่ม | นม, น้ำผลไม้, ชา |
+| 4 | 🧴 ของใช้ส่วนตัว | สบู่, แชมพู |
+| 5 | 🏠 ของใช้ในบ้าน | น้ำยาล้างจาน, ไม้ถู |
+| 6 | 💊 สุขภาพ/ยา | ยา, อาหารเสริม |
+| 7 | 🍔 อาหาร+เครื่องดื่ม (ร้าน) | ร้านอาหาร, คาเฟ่ |
+| 8 | 📦 อื่นๆ | รายการที่จัดไม่ได้ |
+
+API Endpoints หลัก
+
+`
+POST   /api/receipts/upload       → อัปโหลด + trigger OCR
+GET    /api/receipts              → ดูรายการทั้งหมด
+GET    /api/receipts/:id          → ดูรายละเอียด
+PATCH  /api/receipts/:id          → แก้ไขข้อมูล (manual correct)
+DELETE /api/receipts/:id
+
+GET    /api/categories            → ดูหมวดหมู่
+GET    /api/dashboard/summary     → ยอดรวมแยกหมวด, กราฟ
+GET    /api/dashboard/monthly     → รายจ่ายรายเดือน
+`
+
+Confidence & Validation Logic
+
+`python
+def validatereceipt(parsed: dict) -> str:
+    score = parsed.get("confidencescore", 0)
+    
+    if score >= 0.90:
+        return "AUTOAPPROVE"    # บันทึกอัตโนมัติ
+    elif score >= 0.70:
+        return "REVIEWSUGGESTED" # แจ้งเตือนให้ user ตรวจสอบ
+    else:
+        return "MANUAL_REQUIRED"  # ต้องกรอกเอง
+`
+
+ลำดับการพัฒนา (Roadmap)
+
+`
+Phase 1 — MVP (4–6 สัปดาห์)
+  ✅ Upload รูป + OCR ดึงข้อมูล
+  ✅ Database + API พื้นฐาน
+  ✅ UI แสดงผลและแก้ไขข้อมูล
+
+Phase 2 — Smart Categorize (2–3 สัปดาห์)
+  🔲 AI จัดหมวดหมู่อัตโนมัติ
+  🔲 Manual correction + learning
+
+Phase 3 — Dashboard & Export (2 สัปดาห์)
+  🔲 กราฟรายจ่ายแยกหมวด
+  🔲 Export CSV / Excel
+  🔲 รายงานรายเดือน
+``
+
+โครงสร้างนี้รองรับการขยายต่อได้ง่าย เช่น เพิ่ม multi-user, รองรับสลิปโอนเงิน (PromptPay/SCB) ควบคู่กับใบเสร็จ หรือเชื่อมต่อกับ LINE Bot เพื่อส่งรูปผ่าน chat ได้เลย medium.com
+
+User:
+
+ช่วยเขียน README สำหรับโปรเจกนี้
